@@ -1,15 +1,8 @@
-// @ts-check
+export const GRAPHICS = ['kitty', 'sixel', 'blocks'] as const
+export type Graphics = (typeof GRAPHICS)[number]
+export type Env = Record<string, string | undefined>
 
-/** @typedef {'kitty' | 'sixel' | 'blocks'} Graphics */
-/** @typedef {Record<string, string | undefined>} Env */
-
-export const GRAPHICS = /** @type {const} */ (['kitty', 'sixel', 'blocks'])
-
-/**
- * @param {string} value
- * @returns {value is Graphics}
- */
-export function isGraphics(value) {
+export function isGraphics(value: string): value is Graphics {
   return GRAPHICS.some((g) => g === value)
 }
 
@@ -17,10 +10,8 @@ export function isGraphics(value) {
  * Guesses the best image protocol from the environment. Terminals do not
  * advertise kitty graphics in a variable, so this is a list of known ones;
  * `--graphics` overrides it.
- * @param {Env} env
- * @returns {Graphics}
  */
-export function detectGraphics(env) {
+export function detectGraphics(env: Env): Graphics {
   const term = env.TERM ?? ''
   const program = env.TERM_PROGRAM ?? ''
   // tmux and screen drop image escapes unless passthrough is configured.
@@ -41,8 +32,8 @@ export function detectGraphics(env) {
   return 'blocks'
 }
 
-/** `mpv --vo=help` lists one output per line, name first. @param {string} help */
-export function parseVideoOutputs(help) {
+/** `mpv --vo=help` lists one output per line, name first. */
+export function parseVideoOutputs(help: string): Set<string> {
   return new Set(
     help
       .split('\n')
@@ -51,25 +42,21 @@ export function parseVideoOutputs(help) {
   )
 }
 
+const VIDEO_OUTPUT: Record<Graphics, string> = { kitty: 'kitty', sixel: 'sixel', blocks: 'tct' }
+
 /**
  * mpv options that draw video inside the terminal. Falls back to character
  * blocks when this mpv build lacks the wanted output (Homebrew's has no sixel).
- * @param {Graphics} wanted
- * @param {Set<string>} available from parseVideoOutputs
- * @param {Env} env
- * @returns {{ graphics: Graphics, args: string[] }}
  */
-export function terminalMpvArgs(wanted, available, env) {
-  const vo = { kitty: 'kitty', sixel: 'sixel', blocks: 'tct' }
-  const graphics = available.has(vo[wanted]) ? wanted : 'blocks'
+export function terminalMpvArgs(wanted: Graphics, available: Set<string>, env: Env): { graphics: Graphics; args: string[] } {
+  const graphics = available.has(VIDEO_OUTPUT[wanted]) ? wanted : 'blocks'
   // The status line and log messages would be drawn over the picture.
-  const args = [`--vo=${vo[graphics]}`, '--really-quiet', '--profile=sw-fast']
+  const args = [`--vo=${VIDEO_OUTPUT[graphics]}`, '--really-quiet', '--profile=sw-fast']
   if (graphics === 'kitty' && !env.SSH_CONNECTION && !env.SSH_TTY) args.push('--vo-kitty-use-shm=yes')
   if (graphics === 'blocks') {
     args.push('--vo-tct-algo=half-blocks')
-    const truecolor = /truecolor|24bit/i.test(env.COLORTERM ?? '')
     // Apple Terminal before macOS 26 and many SSH setups only do 256 colours.
-    if (!truecolor) args.push('--vo-tct-256=yes')
+    if (!/truecolor|24bit/i.test(env.COLORTERM ?? '')) args.push('--vo-tct-256=yes')
   }
   return { graphics, args }
 }

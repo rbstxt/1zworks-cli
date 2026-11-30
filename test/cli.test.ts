@@ -1,4 +1,3 @@
-// @ts-check
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -6,13 +5,13 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { CatalogError, parseCatalog } from '../lib/catalog.js'
-import { assembleDownload, matchesPublishedFile, planDownload } from '../lib/download.js'
-import { formatDate, formatDuration, formatList, formatSize, formatWork } from '../lib/format.js'
-import { highestVariantUrl } from '../lib/hls.js'
-import { PLAYERS, choosePlayer, playersFor, viaFlatpak } from '../lib/players.js'
-import { detectGraphics, parseVideoOutputs, terminalMpvArgs } from '../lib/terminal-video.js'
-import { resolveWork } from '../lib/select.js'
+import { CatalogError, parseCatalog, type Work } from '../src/catalog.ts'
+import { assembleDownload, matchesPublishedFile, planDownload } from '../src/download.ts'
+import { formatDate, formatDuration, formatList, formatSize, formatWork } from '../src/format.ts'
+import { highestVariantUrl } from '../src/hls.ts'
+import { PLAYERS, choosePlayer, playersFor, viaFlatpak, type Player } from '../src/players.ts'
+import { detectGraphics, parseVideoOutputs, terminalMpvArgs } from '../src/terminal-video.ts'
+import { resolveWork } from '../src/select.ts'
 
 const fixturePath = new URL('./fixtures/catalog.v1.json', import.meta.url)
 const fixture = readFileSync(fixturePath, 'utf8')
@@ -23,15 +22,10 @@ const firstWork = () => {
   return work
 }
 
-/** @param {string} text */
-const sha = (text) => createHash('sha256').update(text).digest('hex')
+const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 
-/**
- * A one-work catalog whose project file is `parts` joined.
- * @param {string} fileName
- * @param {string[]} parts
- */
-function catalogWithParts(fileName, parts) {
+/** A one-work catalog whose project file is `parts` joined. */
+function catalogWithParts(fileName: string, parts: string[]): Work[] {
   const whole = parts.join('')
   return parseCatalog(
     JSON.stringify({
@@ -56,21 +50,16 @@ function catalogWithParts(fileName, parts) {
   ).works
 }
 
-/** @param {string[]} chunks */
-async function* bytes(chunks) {
+async function* bytes(chunks: string[]): AsyncGenerator<Uint8Array> {
   for (const c of chunks) yield new TextEncoder().encode(c)
 }
 
-/**
- * @param {import('../lib/catalog.js').Work[]} catalog
- * @param {string[][]} bodies chunks served for each part
- */
-async function download(catalog, bodies) {
+/** `bodies` are the chunks served for each part. */
+async function download(catalog: Work[], bodies: string[][]): Promise<string> {
   const [work] = catalog
   assert.ok(work)
   const parts = planDownload(work)
-  /** @type {Uint8Array[]} */
-  const out = []
+  const out: Uint8Array[] = []
   let i = 0
   await assembleDownload(work, parts, {
     fetchPart: async () => bytes(bodies[i++] ?? []),
@@ -117,8 +106,7 @@ test('formats like the site', () => {
 
 const stream = { url: 'https://example.test/1080p/index.m3u8', title: 'T' }
 
-/** @param {string} id */
-const player = (id) => {
+const player = (id: string): Player => {
   const found = PLAYERS.find((p) => p.id === id)
   assert.ok(found, id)
   return found
@@ -167,8 +155,7 @@ test('each platform has its own player list, mpv first', () => {
 
 test('auto picks the first installed player; a named one must be installed', () => {
   const candidates = playersFor('darwin')
-  /** @param {string[]} installed */
-  const find = (installed) => (/** @type {import('../lib/players.js').Player} */ p) => (installed.includes(p.id) ? p.id : null)
+  const find = (installed: string[]) => (p: Player) => (installed.includes(p.id) ? p.id : null)
   assert.equal(choosePlayer('auto', candidates, find(['vlc', 'iina'])).player.id, 'iina')
   assert.equal(choosePlayer('vlc', candidates, find(['vlc', 'iina'])).player.id, 'vlc')
   assert.throws(() => choosePlayer('auto', candidates, find([])), /no video player found/)
@@ -254,13 +241,15 @@ test('recognises an already complete file', async () => {
 
 test('cli lists and shows from a local catalog', async () => {
   const exec = promisify(execFile)
-  const bin = fileURLToPath(new URL('../bin/1zworks.js', import.meta.url))
+  const bin = fileURLToPath(new URL('../src/cli.ts', import.meta.url))
   const catalog = fileURLToPath(fixturePath)
-  const list = await exec(process.execPath, [bin, '--catalog', catalog])
+  // Node 22 before 22.18 warns that type stripping is experimental.
+  const nodeFlags = ['--disable-warning=ExperimentalWarning']
+  const list = await exec(process.execPath, [...nodeFlags, bin, '--catalog', catalog])
   assert.equal(list.stdout, formatList(works))
-  const show = await exec(process.execPath, [bin, 'show', 'ghost', '--catalog', catalog])
+  const show = await exec(process.execPath, [...nodeFlags, bin, 'show', 'ghost', '--catalog', catalog])
   assert.equal(show.stdout, formatWork(firstWork()))
-  await assert.rejects(exec(process.execPath, [bin, 'show', 'fantro', '--catalog', catalog]), (error) => {
+  await assert.rejects(exec(process.execPath, [...nodeFlags, bin, 'show', 'fantro', '--catalog', catalog]), (error) => {
     assert.ok(error instanceof Error && 'stderr' in error)
     assert.match(String(error.stderr), /^error: `fantro` matches several works/)
     return true

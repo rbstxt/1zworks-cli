@@ -1,39 +1,32 @@
-// @ts-check
+import type { Work } from './catalog.ts'
 
-/** @typedef {import('./catalog.js').Work} Work */
-
-/** `2026-11-13` -> `2026/11/13`, matching the site. @param {string} iso */
-export function formatDate(iso) {
+/** `2026-11-13` -> `2026/11/13`, matching the site. */
+export function formatDate(iso: string): string {
   return iso.replaceAll('-', '/')
 }
 
-/** @param {number} seconds */
-export function formatDuration(seconds) {
+export function formatDuration(seconds: number): string {
   const total = Math.round(seconds)
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-/** @param {number} bytes */
-export function formatSize(bytes) {
+export function formatSize(bytes: number): string {
   const mib = bytes / 1024 / 1024
   return mib >= 1 ? `${mib.toFixed(1)} MiB` : `${Math.round(bytes / 1024)} KiB`
 }
 
-/** @param {Work[]} works */
-export function formatList(works) {
+export function formatList(works: Work[]): string {
   const width = Math.max(0, ...works.map((w) => w.slug.length))
   return works
     .map((w) => `${formatDate(w.date)}  ${formatDuration(w.durationSeconds).padStart(5)}  ${w.slug.padEnd(width)}  ${w.title}\n`)
     .join('')
 }
 
-/** @param {string} key */
-function heading(key) {
+function heading(key: string): string {
   return key.charAt(0).toUpperCase() + key.slice(1)
 }
 
-/** @param {Work} w */
-export function formatWork(w) {
+export function formatWork(w: Work): string {
   const lines = [w.title]
   lines.push([formatDate(w.date), formatDuration(w.durationSeconds), w.category, ...w.tags.filter((t) => t !== w.category)].join(' · '))
   lines.push(w.url)

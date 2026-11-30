@@ -1,13 +1,16 @@
-// @ts-check
 import { accessSync, constants, existsSync } from 'node:fs'
 import path from 'node:path'
+import type { Env, Player } from './players.ts'
 
-/** @typedef {import('./players.js').Player} Player */
-/** @typedef {{ platform: string, env: Record<string, string | undefined>, home: string }} System */
-/** @typedef {{ kind: 'exe', path: string } | { kind: 'flatpak', id: string }} Found */
+export interface System {
+  platform: string
+  env: Env
+  home: string
+}
 
-/** @param {string} file @param {string} platform */
-function isExecutable(file, platform) {
+export type Found = { kind: 'exe'; path: string } | { kind: 'flatpak'; id: string }
+
+function isExecutable(file: string, platform: string): boolean {
   try {
     accessSync(file, platform === 'win32' ? constants.F_OK : constants.X_OK)
     return true
@@ -16,12 +19,7 @@ function isExecutable(file, platform) {
   }
 }
 
-/**
- * @param {string} name
- * @param {System} system
- * @returns {string | null}
- */
-export function which(name, { platform, env }) {
+export function which(name: string, { platform, env }: System): string | null {
   const dirs = (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean)
   const exts = platform === 'win32' ? ['', ...(env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';')] : ['']
   for (const dir of dirs) {
@@ -33,12 +31,7 @@ export function which(name, { platform, env }) {
   return null
 }
 
-/**
- * @param {Player} player
- * @param {System} system
- * @returns {Found | null}
- */
-export function locate(player, system) {
+export function locate(player: Player, system: System): Found | null {
   for (const name of player.commands) {
     const found = which(name, system)
     if (found) return { kind: 'exe', path: found }
@@ -46,9 +39,10 @@ export function locate(player, system) {
   for (const file of player.paths(system.env, system.home)) {
     if (existsSync(file)) return { kind: 'exe', path: file }
   }
-  if (player.flatpak && system.platform === 'linux' && which('flatpak', system)) {
+  const appId = player.flatpak
+  if (appId && system.platform === 'linux' && which('flatpak', system)) {
     const dirs = ['/var/lib/flatpak/app', path.join(system.home, '.local/share/flatpak/app')]
-    if (dirs.some((dir) => existsSync(path.join(dir, player.flatpak ?? '')))) return { kind: 'flatpak', id: player.flatpak }
+    if (dirs.some((dir) => existsSync(path.join(dir, appId)))) return { kind: 'flatpak', id: appId }
   }
   return null
 }

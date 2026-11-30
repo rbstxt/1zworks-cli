@@ -31,8 +31,9 @@ jobs:
       - name: Live catalog
         shell: bash
         run: |
-          node bin/1zworks.js list
-          for slug in $(node bin/1zworks.js list | awk '{print $3}'); do node bin/1zworks.js show "$slug" > /dev/null; done
+          node dist/cli.js list
+          node dist/cli.js players
+          for slug in $(node dist/cli.js list | awk '{print $3}'); do node dist/cli.js show "$slug" > /dev/null; done
       - run: npm pack --dry-run
 
   nix:
@@ -46,3 +47,4 @@ jobs:
       - run: nix flake check -L
       - run: nix build -L
       - run: ./result/bin/1zworks list
+      - run: ./result/bin/1zworks players

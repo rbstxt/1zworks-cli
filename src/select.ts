@@ -1,15 +1,10 @@
-// @ts-check
-
-/** @typedef {import('./catalog.js').Work} Work */
+import type { Work } from './catalog.ts'
 
 /**
  * Resolves a query to one work: exact slug, then unique slug prefix, then a
  * unique case-insensitive match in the slug or title.
- * @param {Work[]} works
- * @param {string} query
- * @returns {Work}
  */
-export function resolveWork(works, query) {
+export function resolveWork(works: Work[], query: string): Work {
   const exact = works.find((w) => w.slug === query)
   if (exact) return exact
   const prefixed = works.filter((w) => w.slug.startsWith(query))

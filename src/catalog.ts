@@ -1,108 +1,111 @@
-// @ts-check
-
 export const DEFAULT_CATALOG_URL = 'https://1zworks.com/catalog.v1.json'
 const SUPPORTED_SCHEMA_VERSION = 1
 
-/** @typedef {{ name: string, url?: string }} Credit */
-/** @typedef {{ name: string, url: string, order: number, sizeBytes: number, sha256: string }} ProjectFile */
-/** @typedef {'single-file' | 'concatenate-in-order'} Assembly */
-/** @typedef {{ fileName: string, assembly: Assembly, sizeBytes: number, sha256: string }} ProjectDownload */
-/** @typedef {{ name: string, url: string, scope: string }} License */
-/**
- * @typedef {object} Work
- * @property {string} slug
- * @property {string} title
- * @property {string} url
- * @property {string} date
- * @property {number} durationSeconds
- * @property {string} category
- * @property {string[]} tags
- * @property {string} videoUrl
- * @property {ProjectFile[]} projectFiles
- * @property {ProjectDownload} projectDownload
- * @property {[string, Credit[]][]} credits Category order as published (music, fonts, ...).
- * @property {License} license
- */
-/** @typedef {{ works: Work[] }} Catalog */
+export interface Credit {
+  name: string
+  url?: string
+}
+
+export interface ProjectFile {
+  name: string
+  url: string
+  order: number
+  sizeBytes: number
+  sha256: string
+}
+
+export type Assembly = 'single-file' | 'concatenate-in-order'
+
+export interface ProjectDownload {
+  fileName: string
+  assembly: Assembly
+  sizeBytes: number
+  sha256: string
+}
+
+export interface License {
+  name: string
+  url: string
+  scope: string
+}
+
+export interface Work {
+  slug: string
+  title: string
+  url: string
+  date: string
+  durationSeconds: number
+  category: string
+  tags: string[]
+  videoUrl: string
+  projectFiles: ProjectFile[]
+  projectDownload: ProjectDownload
+  /** Category order as published (music, fonts, ...). */
+  credits: [string, Credit[]][]
+  license: License
+}
+
+export interface Catalog {
+  works: Work[]
+}
 
 export class CatalogError extends Error {}
 
-/**
- * @param {unknown} value
- * @returns {value is Record<string, unknown>}
- */
-function isRecord(value) {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * @param {string} path
- * @param {string} expected
- * @returns {never}
- */
-function fail(path, expected) {
+function fail(path: string, expected: string): never {
   throw new CatalogError(`catalog ${path} should be ${expected}`)
 }
 
-/** @param {unknown} v @param {string} path */
-function record(v, path) {
+function record(v: unknown, path: string): Record<string, unknown> {
   return isRecord(v) ? v : fail(path, 'an object')
 }
 
-/** @param {unknown} v @param {string} path */
-function string(v, path) {
+function string(v: unknown, path: string): string {
   return typeof v === 'string' ? v : fail(path, 'a string')
 }
 
-/** @param {unknown} v @param {string} path */
-function nonEmpty(v, path) {
+function nonEmpty(v: unknown, path: string): string {
   const s = string(v, path)
   return s.length > 0 ? s : fail(path, 'a non-empty string')
 }
 
-/** @param {unknown} v @param {string} path */
-function url(v, path) {
+function url(v: unknown, path: string): string {
   const s = string(v, path)
   return /^https?:\/\/\S+$/.test(s) ? s : fail(path, 'an http(s) URL')
 }
 
-/** @param {unknown} v @param {string} path */
-function sha256(v, path) {
+function sha256(v: unknown, path: string): string {
   const s = string(v, path)
   return /^[a-f0-9]{64}$/.test(s) ? s : fail(path, 'a lowercase SHA-256 hex digest')
 }
 
-/** @param {unknown} v @param {string} path */
-function isoDate(v, path) {
+function isoDate(v: unknown, path: string): string {
   const s = string(v, path)
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : fail(path, 'a YYYY-MM-DD date')
 }
 
-/** @param {unknown} v @param {string} path @param {number} min */
-function integer(v, path, min) {
-  return Number.isSafeInteger(v) && typeof v === 'number' && v >= min ? v : fail(path, `an integer >= ${min}`)
+function integer(v: unknown, path: string, min: number): number {
+  return typeof v === 'number' && Number.isSafeInteger(v) && v >= min ? v : fail(path, `an integer >= ${min}`)
 }
 
-/**
- * @template T
- * @param {unknown} v
- * @param {string} path
- * @param {(item: unknown, path: string) => T} item
- * @returns {T[]}
- */
-function array(v, path, item) {
-  return Array.isArray(v) ? v.map((x, i) => item(x, `${path}[${i}]`)) : fail(path, 'an array')
+function positive(v: unknown, path: string): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fail(path, 'a positive number')
 }
 
-/** @param {unknown} v @param {string} path @returns {Credit} */
-function credit(v, path) {
+function array<T>(v: unknown, path: string, item: (item: unknown, path: string) => T): T[] {
+  return Array.isArray(v) ? v.map((x: unknown, i) => item(x, `${path}[${i}]`)) : fail(path, 'an array')
+}
+
+function credit(v: unknown, path: string): Credit {
   const o = record(v, path)
   const name = string(o.name, `${path}.name`)
   return o.url === undefined ? { name } : { name, url: url(o.url, `${path}.url`) }
 }
 
-/** @param {unknown} v @param {string} path @returns {ProjectFile} */
-function projectFile(v, path) {
+function projectFile(v: unknown, path: string): ProjectFile {
   const o = record(v, path)
   return {
     name: nonEmpty(o.name, `${path}.name`),
@@ -113,29 +116,23 @@ function projectFile(v, path) {
   }
 }
 
-/** @param {unknown} v @param {string} path @returns {Assembly} */
-function assembly(v, path) {
+function assembly(v: unknown, path: string): Assembly {
   return v === 'single-file' || v === 'concatenate-in-order' ? v : fail(path, '"single-file" or "concatenate-in-order"')
 }
 
 // Unknown fields are ignored on purpose: the site may add fields within
 // schema v1 without breaking published versions of this CLI.
-/** @param {unknown} v @param {string} path @returns {Work} */
-function work(v, path) {
+function work(v: unknown, path: string): Work {
   const o = record(v, path)
   const download = record(o.projectDownload, `${path}.projectDownload`)
   const license = record(o.license, `${path}.license`)
   const credits = record(o.credits, `${path}.credits`)
-  const duration = o.durationSeconds
   return {
     slug: string(o.slug, `${path}.slug`),
     title: nonEmpty(o.title, `${path}.title`),
     url: url(o.url, `${path}.url`),
     date: isoDate(o.date, `${path}.date`),
-    durationSeconds:
-      typeof duration === 'number' && Number.isFinite(duration) && duration > 0
-        ? duration
-        : fail(`${path}.durationSeconds`, 'a positive number'),
+    durationSeconds: positive(o.durationSeconds, `${path}.durationSeconds`),
     category: string(o.category, `${path}.category`),
     tags: array(o.tags, `${path}.tags`, string),
     videoUrl: url(o.videoUrl, `${path}.videoUrl`),
@@ -156,13 +153,8 @@ function work(v, path) {
   }
 }
 
-/**
- * @param {string} text
- * @returns {Catalog}
- */
-export function parseCatalog(text) {
-  /** @type {unknown} */
-  let data
+export function parseCatalog(text: string): Catalog {
+  let data: unknown
   try {
     data = JSON.parse(text)
   } catch {

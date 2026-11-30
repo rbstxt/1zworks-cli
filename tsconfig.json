@@ -1,16 +1,19 @@
 {
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
     "noEmit": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
+    // Node runs the sources directly (tests, Nix), so only syntax that type stripping can erase is allowed.
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "module": "nodenext",
     "target": "es2023",
     "lib": ["es2023"],
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["bin", "lib", "test"]
+  "include": ["src", "test"]
 }

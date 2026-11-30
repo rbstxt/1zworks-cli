@@ -16,20 +16,21 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "1zworks": "bin/1zworks.js"
+    "1zworks": "dist/cli.js"
   },
   "files": [
-    "bin",
-    "lib"
+    "dist"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p .",
-    "check": "pnpm typecheck && pnpm test",
-    "prepublishOnly": "pnpm check"
+    "test": "node --test test/*.test.ts",
+    "check": "pnpm typecheck && pnpm test && pnpm build",
+    "prepack": "pnpm build",
+    "prepublishOnly": "pnpm typecheck && pnpm test"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

@@ -1,49 +1,49 @@
-// @ts-check
+export type Platform = 'darwin' | 'win32' | 'linux'
+export type Env = Record<string, string | undefined>
 
-/** @typedef {'darwin' | 'win32' | 'linux'} Platform */
-/** @typedef {Record<string, string | undefined>} Env */
+export interface Stream {
+  url: string
+  title: string
+}
 
-/**
- * @typedef {object} Launch
- * @property {string} command
- * @property {string[]} args
- * @property {boolean} attached Wait for the player and share the terminal. GUI players are detached so the shell returns.
- */
+export interface Launch {
+  command: string
+  args: string[]
+  /** Wait for the player and share the terminal. GUI players are detached so the shell returns. */
+  attached: boolean
+}
 
-/**
- * @typedef {object} Player
- * @property {string} id
- * @property {string} label
- * @property {Platform[]} platforms
- * @property {string[]} commands names looked up on PATH
- * @property {(env: Env, home: string) => string[]} paths known install locations outside PATH
- * @property {string} [flatpak] Flatpak app id (Linux)
- * @property {boolean} [acceptsArgs] false when arguments after `--` cannot be passed on
- * @property {(exe: string, stream: Stream, extra: string[]) => Launch} launch
- */
+export interface Player {
+  id: string
+  label: string
+  platforms: Platform[]
+  /** Names looked up on PATH. */
+  commands: string[]
+  /** Known install locations outside PATH. */
+  paths: (env: Env, home: string) => string[]
+  /** Flatpak app id (Linux). */
+  flatpak?: string
+  /** False when arguments after `--` cannot be passed on. */
+  acceptsArgs?: boolean
+  launch: (exe: string, stream: Stream, extra: string[]) => Launch
+}
 
-/** @typedef {{ url: string, title: string }} Stream */
-
-/** @param {Env} env @param {string} rest */
-const programFiles = (env, rest) =>
+const programFiles = (env: Env, rest: string): string[] =>
   [env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramW6432]
     .filter((dir) => dir !== undefined)
     .map((dir) => `${dir}\\${rest}`)
 
-/** @param {string} app @param {string} home */
-const macApp = (app, home) => [`/Applications/${app}`, `${home}/Applications/${app}`]
+const macApp = (app: string, home: string): string[] => [`/Applications/${app}`, `${home}/Applications/${app}`]
 
-const none = () => []
+const none = (): string[] => []
 
-/** @param {string} exe @param {string[]} args @returns {Launch} */
-const gui = (exe, args) => ({ command: exe, args, attached: false })
+const gui = (exe: string, args: string[]): Launch => ({ command: exe, args, attached: false })
 
 /**
  * Every player gets the variant URL chosen by the CLI, so quality does not
  * depend on each player's own adaptive logic.
- * @type {Player[]}
  */
-export const PLAYERS = [
+export const PLAYERS: Player[] = [
   {
     id: 'mpv',
     label: 'mpv',
@@ -202,31 +202,20 @@ export const PLAYERS = [
   },
 ]
 
-/** @param {string} platform */
-export function playersFor(platform) {
+export function playersFor(platform: string): Player[] {
   return PLAYERS.filter((p) => p.platforms.some((x) => x === platform))
 }
 
-/**
- * Wraps a launch so it goes through `flatpak run`.
- * @param {string} appId
- * @param {Launch} launch
- * @returns {Launch}
- */
-export function viaFlatpak(appId, launch) {
+/** Wraps a launch so it goes through `flatpak run`. */
+export function viaFlatpak(appId: string, launch: Launch): Launch {
   return { ...launch, command: 'flatpak', args: ['run', appId, ...launch.args] }
 }
 
 /**
  * `auto` picks the first installed player in table order (mpv first, ffplay
  * last); otherwise the named player must be installed.
- * @template F
- * @param {string} requested player id or `auto`
- * @param {Player[]} candidates players for this platform
- * @param {(player: Player) => F | null} find
- * @returns {{ player: Player, found: F }}
  */
-export function choosePlayer(requested, candidates, find) {
+export function choosePlayer<F>(requested: string, candidates: Player[], find: (player: Player) => F | null): { player: Player; found: F } {
   if (requested === 'auto') {
     for (const player of candidates) {
       const found = find(player)

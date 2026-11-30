@@ -76,10 +76,11 @@ Data comes from [`catalog.v1.json`](https://1zworks.com/catalog.v1.json) ([schem
 
 ```sh
 pnpm install
-pnpm check   # tsc over the JSDoc types, then node --test
+pnpm check   # tsc, node --test, then the build into dist/
+node src/cli.ts list   # Node 22.18+ runs the sources directly
 ```
 
-The code is plain JavaScript checked by TypeScript, so it runs without a build step and has no runtime dependencies.
+The sources use only type syntax that Node can strip (`erasableSyntaxOnly`), and there are no runtime dependencies. npm gets the compiled `dist/`; the Nix package runs `src/` as is.
 
 ## License
 

@@ -1,22 +1,16 @@
-// @ts-check
 import { createHash } from 'node:crypto'
-
-/** @typedef {import('./catalog.js').Work} Work */
-/** @typedef {import('./catalog.js').ProjectFile} ProjectFile */
+import type { ProjectFile, Work } from './catalog.ts'
 
 // The name comes from the network and becomes a local path.
-/** @param {string} name */
-function isSafeFileName(name) {
+function isSafeFileName(name: string): boolean {
   return name !== '' && !name.startsWith('.') && !/[/\\\u0000-\u001f\u007f]/.test(name)
 }
 
 /**
  * Checks the catalog's download description before any byte is fetched and
  * returns the parts in concatenation order.
- * @param {Work} work
- * @returns {ProjectFile[]}
  */
-export function planDownload(work) {
+export function planDownload(work: Work): ProjectFile[] {
   const download = work.projectDownload
   if (!isSafeFileName(download.fileName)) throw new Error(`refusing unsafe project file name ${JSON.stringify(download.fileName)}`)
   const parts = [...work.projectFiles].sort((a, b) => a.order - b.order)
@@ -32,17 +26,17 @@ export function planDownload(work) {
   return parts
 }
 
+export interface DownloadIo {
+  fetchPart: (part: ProjectFile) => Promise<AsyncIterable<Uint8Array>>
+  write: (chunk: Uint8Array) => Promise<unknown>
+  onPart?: (index: number, part: ProjectFile) => void
+}
+
 /**
  * Streams every part to `write` in order, checking each part's size and
  * SHA-256 and the digest of the assembled bytes.
- * @param {Work} work
- * @param {ProjectFile[]} parts from planDownload
- * @param {object} io
- * @param {(part: ProjectFile) => Promise<AsyncIterable<Uint8Array>>} io.fetchPart
- * @param {(chunk: Uint8Array) => Promise<unknown>} io.write
- * @param {(index: number, part: ProjectFile) => void} [io.onPart]
  */
-export async function assembleDownload(work, parts, { fetchPart, write, onPart }) {
+export async function assembleDownload(work: Work, parts: ProjectFile[], { fetchPart, write, onPart }: DownloadIo): Promise<void> {
   const combined = createHash('sha256')
   for (const [index, part] of parts.entries()) {
     onPart?.(index, part)
@@ -65,11 +59,7 @@ export async function assembleDownload(work, parts, { fetchPart, write, onPart }
   }
 }
 
-/**
- * @param {Work} work
- * @param {AsyncIterable<Uint8Array>} bytes
- */
-export async function matchesPublishedFile(work, bytes) {
+export async function matchesPublishedFile(work: Work, bytes: AsyncIterable<Uint8Array>): Promise<boolean> {
   const hash = createHash('sha256')
   let size = 0
   for await (const chunk of bytes) {
