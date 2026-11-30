@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 import { DEFAULT_CATALOG_URL, parseCatalog } from '../lib/catalog.js'
 import { assembleDownload, matchesPublishedFile, planDownload } from '../lib/download.js'
 import { formatList, formatSize, formatWork } from '../lib/format.js'
+import { highestVariantUrl } from '../lib/hls.js'
 import { mpvArgs } from '../lib/play.js'
 import { resolveWork } from '../lib/select.js'
 
@@ -78,8 +79,13 @@ function run(command, args, stdio) {
 
 /** @param {Work} work @param {string} mpv @param {string[]} extra */
 async function play(work, mpv, extra) {
+  // Any failure here leaves the choice to mpv with the master playlist.
+  const streamUrl = await get(work.videoUrl)
+    .then((response) => response.text())
+    .then((text) => highestVariantUrl(text, work.videoUrl) ?? work.videoUrl)
+    .catch(() => work.videoUrl)
   try {
-    return await run(mpv, mpvArgs(work, extra), 'inherit')
+    return await run(mpv, mpvArgs(work, streamUrl, extra), 'inherit')
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
       throw new Error(`${mpv} not found; install mpv (https://mpv.io/installation/) or pass --mpv <path>`)

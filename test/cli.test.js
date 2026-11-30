@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { CatalogError, parseCatalog } from '../lib/catalog.js'
 import { assembleDownload, matchesPublishedFile, planDownload } from '../lib/download.js'
 import { formatDate, formatDuration, formatList, formatSize, formatWork } from '../lib/format.js'
+import { highestVariantUrl } from '../lib/hls.js'
 import { mpvArgs } from '../lib/play.js'
 import { resolveWork } from '../lib/select.js'
 
@@ -113,12 +114,35 @@ test('formats like the site', () => {
   assert.doesNotMatch(text, /\nFonts\n/)
 })
 
-test('mpv gets the highest bitrate and the URL after --', () => {
+test('mpv gets the highest bitrate and the stream URL after --', () => {
   const work = firstWork()
-  const args = mpvArgs(work, ['--loop'])
+  const args = mpvArgs(work, 'https://example.test/1080p/index.m3u8', ['--loop'])
   assert.deepEqual(args.slice(0, 1), ['--hls-bitrate=max'])
   assert.equal(args[2], '--loop')
-  assert.deepEqual(args.slice(-2), ['--', work.videoUrl])
+  assert.deepEqual(args.slice(-2), ['--', 'https://example.test/1080p/index.m3u8'])
+})
+
+test('picks the highest-bandwidth HLS variant, whatever its position', () => {
+  const master = [
+    '#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=529756,AVERAGE-BANDWIDTH=519708,RESOLUTION=256x144',
+    '144p/index.m3u8',
+    '#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=7224030,BANDWIDTH=7514680,RESOLUTION=1920x1080',
+    '1080p/index.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=4500592,RESOLUTION=1280x720',
+    '720p/index.m3u8',
+    '',
+  ].join('\n')
+  const base = 'https://rbstxt.github.io/1zassets/videos/part/master.m3u8'
+  assert.equal(highestVariantUrl(master, base), 'https://rbstxt.github.io/1zassets/videos/part/1080p/index.m3u8')
+})
+
+test('leaves master playlists it cannot reduce to mpv', () => {
+  const base = 'https://example.test/master.m3u8'
+  assert.equal(highestVariantUrl('<html>503</html>', base), null)
+  assert.equal(highestVariantUrl('#EXTM3U\n#EXTINF:4,\nseg.ts\n', base), null)
+  const separateAudio = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8\n'
+  assert.equal(highestVariantUrl(separateAudio, base), null)
 })
 
 test('every published work has a valid download plan', () => {
