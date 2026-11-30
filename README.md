@@ -54,7 +54,7 @@ nix profile install github:rbstxt/1zworks-cli
 | Windows | `mpvnet`, `mpc-hc`, `mpc-be`, `potplayer`, `smplayer` |
 | Linux | `celluloid`, `haruna`, `smplayer`, `totem`, `dragon` (also as Flatpak) |
 
-Without `-p`, the first installed player in that order is used. GUI players open in their own window and the command returns; mpv and ffplay keep the terminal until they exit.
+Without `-p`, mpv is used if installed; otherwise the first player that `1zworks players` lists as found. GUI players open in their own window and the command returns; mpv and ffplay keep the terminal until they exit.
 
 ### In the terminal
 
