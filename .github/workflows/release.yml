@@ -1,20 +1,32 @@
 name: Release
 
-# Push a tag like v0.2.1 whose version matches package.json.
+# Push a tag like v0.2.1 whose version matches package.json. To retry a
+# release, run this workflow by hand with the same tag; steps that already
+# finished are skipped.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release, e.g. v0.2.1
+        required: true
 
 permissions:
   contents: write # GitHub Release
   packages: write # GitHub Packages
   id-token: write # npm Trusted Publishing (OIDC), also signs provenance
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -25,9 +37,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Tag matches package.json
+        id: version
         run: |
           version=$(node -p "require('./package.json').version")
-          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != package.json $version"; exit 1; }
+          test "v$version" = "$TAG" || { echo "tag $TAG != package.json $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - run: pnpm check
 
@@ -36,18 +50,38 @@ jobs:
 
       # No token: npm exchanges the workflow's OIDC token for a short-lived one.
       - name: Publish to npm
-        run: npm publish ./1zworks-*.tgz --access public
+        run: |
+          if npm view "1zworks@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
+            echo "already on npm"
+          else
+            npm publish ./1zworks-*.tgz --access public
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+          scope: "@${{ github.repository_owner }}"
 
       # GitHub's npm registry only takes names scoped to the repository owner.
       - name: Publish to GitHub Packages
         run: |
-          npm pkg set name="@${GITHUB_REPOSITORY_OWNER}/1zworks"
-          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "$NPM_CONFIG_USERCONFIG"
-          npm publish --ignore-scripts --registry https://npm.pkg.github.com
+          name="@${GITHUB_REPOSITORY_OWNER}/1zworks"
+          if npm view "$name@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
+            echo "already on GitHub Packages"
+          else
+            npm pkg set name="$name"
+            npm publish --ignore-scripts
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: GitHub Release
-        run: gh release create "$GITHUB_REF_NAME" ./1zworks-*.tgz --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./1zworks-*.tgz --clobber
+          else
+            gh release create "$TAG" ./1zworks-*.tgz --verify-tag --generate-notes --title "$TAG"
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
