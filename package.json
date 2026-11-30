@@ -1,0 +1,39 @@
+{
+  "name": "1zworks",
+  "version": "0.1.0",
+  "description": "Browse, play and download 1zworks videos and project files from the terminal",
+  "keywords": [
+    "1zworks",
+    "cli",
+    "mpv",
+    "video"
+  ],
+  "homepage": "https://1zworks.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rbstxt/1zworks-cli.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "1zworks": "bin/1zworks.js"
+  },
+  "files": [
+    "bin",
+    "lib"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc -p .",
+    "check": "pnpm typecheck && pnpm test",
+    "prepublishOnly": "pnpm check"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "pnpm@11.1.2"
+}
