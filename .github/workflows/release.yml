@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag like v0.2.1 whose version matches package.json.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # GitHub Release
+  packages: write # GitHub Packages
+  id-token: write # npm Trusted Publishing (OIDC), also signs provenance
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted Publishing needs npm 11.5.1 or later, which Node 24 ships.
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+
+      - name: Tag matches package.json
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != package.json $version"; exit 1; }
+
+      - run: pnpm check
+
+      - name: Pack
+        run: npm pack
+
+      # No token: npm exchanges the workflow's OIDC token for a short-lived one.
+      - name: Publish to npm
+        run: npm publish ./1zworks-*.tgz --access public
+
+      # GitHub's npm registry only takes names scoped to the repository owner.
+      - name: Publish to GitHub Packages
+        run: |
+          npm pkg set name="@${GITHUB_REPOSITORY_OWNER}/1zworks"
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' >> "$NPM_CONFIG_USERCONFIG"
+          npm publish --ignore-scripts --registry https://npm.pkg.github.com
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: GitHub Release
+        run: gh release create "$GITHUB_REF_NAME" ./1zworks-*.tgz --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

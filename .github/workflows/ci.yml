@@ -44,13 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - run: nix flake check -L
+      - run: nix flake check -L --no-update-lock-file
       - run: nix build -L
       - run: ./result/bin/1zworks list
       - run: ./result/bin/1zworks players
-      # The lock is created on the first run; keep it for committing.
-      - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-latest'
-        with:
-          name: flake-lock
-          path: flake.lock
