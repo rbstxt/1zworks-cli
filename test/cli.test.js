@@ -10,7 +10,8 @@ import { CatalogError, parseCatalog } from '../lib/catalog.js'
 import { assembleDownload, matchesPublishedFile, planDownload } from '../lib/download.js'
 import { formatDate, formatDuration, formatList, formatSize, formatWork } from '../lib/format.js'
 import { highestVariantUrl } from '../lib/hls.js'
-import { mpvArgs } from '../lib/play.js'
+import { PLAYERS, choosePlayer, playersFor, viaFlatpak } from '../lib/players.js'
+import { detectGraphics, parseVideoOutputs, terminalMpvArgs } from '../lib/terminal-video.js'
 import { resolveWork } from '../lib/select.js'
 
 const fixturePath = new URL('./fixtures/catalog.v1.json', import.meta.url)
@@ -114,12 +115,86 @@ test('formats like the site', () => {
   assert.doesNotMatch(text, /\nFonts\n/)
 })
 
-test('mpv gets the highest bitrate and the stream URL after --', () => {
-  const work = firstWork()
-  const args = mpvArgs(work, 'https://example.test/1080p/index.m3u8', ['--loop'])
-  assert.deepEqual(args.slice(0, 1), ['--hls-bitrate=max'])
-  assert.equal(args[2], '--loop')
-  assert.deepEqual(args.slice(-2), ['--', 'https://example.test/1080p/index.m3u8'])
+const stream = { url: 'https://example.test/1080p/index.m3u8', title: 'T' }
+
+/** @param {string} id */
+const player = (id) => {
+  const found = PLAYERS.find((p) => p.id === id)
+  assert.ok(found, id)
+  return found
+}
+
+test('every player puts the stream URL in its command line', () => {
+  for (const p of PLAYERS) {
+    const launch = p.launch('/bin/player', stream, [])
+    assert.ok(launch.args.includes(stream.url), p.id)
+    assert.ok(p.platforms.length > 0, p.id)
+  }
+})
+
+test('mpv keeps the highest bitrate, lets user args override, and ends with the URL', () => {
+  const { args, attached } = player('mpv').launch('mpv', stream, ['--loop'])
+  assert.equal(attached, true)
+  assert.equal(args[0], '--hls-bitrate=max')
+  assert.ok(args.indexOf('--loop') > args.indexOf('--force-media-title=T'))
+  assert.deepEqual(args.slice(-2), ['--', stream.url])
+})
+
+test('GUI players detach; QuickTime gets the URL as an argument, not script text', () => {
+  assert.equal(player('vlc').launch('vlc', stream, []).attached, false)
+  const qt = player('quicktime').launch('', { ...stream, url: 'https://x.test/a"b' }, [])
+  assert.equal(qt.command, 'osascript')
+  assert.equal(qt.args.at(-1), 'https://x.test/a"b')
+  assert.ok(qt.args.slice(0, -1).every((a) => !a.includes('x.test')))
+  assert.equal(player('quicktime').acceptsArgs, false)
+})
+
+test('flatpak launches go through flatpak run', () => {
+  const launch = viaFlatpak('org.videolan.VLC', player('vlc').launch('vlc', stream, []))
+  assert.deepEqual(launch.args.slice(0, 2), ['run', 'org.videolan.VLC'])
+  assert.equal(launch.command, 'flatpak')
+})
+
+test('each platform has its own player list, mpv first', () => {
+  assert.deepEqual(
+    ['darwin', 'win32', 'linux'].map((os) => playersFor(os)[0]?.id),
+    ['mpv', 'mpv', 'mpv'],
+  )
+  assert.ok(playersFor('darwin').some((p) => p.id === 'iina'))
+  assert.ok(!playersFor('linux').some((p) => p.id === 'quicktime'))
+  assert.ok(playersFor('win32').some((p) => p.id === 'potplayer'))
+})
+
+test('auto picks the first installed player; a named one must be installed', () => {
+  const candidates = playersFor('darwin')
+  /** @param {string[]} installed */
+  const find = (installed) => (/** @type {import('../lib/players.js').Player} */ p) => (installed.includes(p.id) ? p.id : null)
+  assert.equal(choosePlayer('auto', candidates, find(['vlc', 'iina'])).player.id, 'iina')
+  assert.equal(choosePlayer('vlc', candidates, find(['vlc', 'iina'])).player.id, 'vlc')
+  assert.throws(() => choosePlayer('auto', candidates, find([])), /no video player found/)
+  assert.throws(() => choosePlayer('vlc', candidates, find(['iina'])), /not installed/)
+  assert.throws(() => choosePlayer('potplayer', candidates, find([])), /unknown player/)
+})
+
+test('detects terminal graphics from the environment', () => {
+  assert.equal(detectGraphics({ TERM: 'xterm-kitty' }), 'kitty')
+  assert.equal(detectGraphics({ TERM_PROGRAM: 'ghostty' }), 'kitty')
+  assert.equal(detectGraphics({ TERM_PROGRAM: 'iTerm.app' }), 'sixel')
+  assert.equal(detectGraphics({ WT_SESSION: 'x' }), 'sixel')
+  assert.equal(detectGraphics({ TERM_PROGRAM: 'Apple_Terminal' }), 'blocks')
+  assert.equal(detectGraphics({ TERM: 'xterm-kitty', TMUX: '/tmp/tmux' }), 'blocks')
+})
+
+test('terminal mpv options fall back to blocks when the output is missing', () => {
+  const outputs = parseVideoOutputs('Available video outputs:\n  libmpv           render API for libmpv\n  tct              true-color terminals\n  kitty            Kitty terminal graphics protocol\n')
+  assert.deepEqual([...outputs], ['libmpv', 'tct', 'kitty'])
+  assert.deepEqual(terminalMpvArgs('sixel', outputs, { COLORTERM: 'truecolor' }), {
+    graphics: 'blocks',
+    args: ['--vo=tct', '--really-quiet', '--profile=sw-fast', '--vo-tct-algo=half-blocks'],
+  })
+  assert.ok(terminalMpvArgs('blocks', outputs, {}).args.includes('--vo-tct-256=yes'))
+  assert.ok(terminalMpvArgs('kitty', outputs, {}).args.includes('--vo-kitty-use-shm=yes'))
+  assert.ok(!terminalMpvArgs('kitty', outputs, { SSH_CONNECTION: '1' }).args.includes('--vo-kitty-use-shm=yes'))
 })
 
 test('picks the highest-bandwidth HLS variant, whatever its position', () => {

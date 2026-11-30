@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 // @ts-check
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createReadStream, readFileSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
-import { parseArgs } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import { DEFAULT_CATALOG_URL, parseCatalog } from '../lib/catalog.js'
 import { assembleDownload, matchesPublishedFile, planDownload } from '../lib/download.js'
 import { formatList, formatSize, formatWork } from '../lib/format.js'
 import { highestVariantUrl } from '../lib/hls.js'
-import { mpvArgs } from '../lib/play.js'
+import { locate } from '../lib/locate.js'
+import { PLAYERS, choosePlayer, playersFor, viaFlatpak } from '../lib/players.js'
 import { resolveWork } from '../lib/select.js'
+import { GRAPHICS, detectGraphics, isGraphics, parseVideoOutputs, terminalMpvArgs } from '../lib/terminal-video.js'
 
 /** @typedef {import('../lib/catalog.js').Work} Work */
 
@@ -21,15 +24,19 @@ Usage: 1zworks [command] [options]
 Commands:
   list                     List all works (the default)
   show <work>              Show details, credits and license
-  play <work> [-- <args>]  Play in mpv at the highest quality; args after -- go to mpv
+  play <work> [-- <args>]  Play at the highest quality; args after -- go to the player
   download <work>          Save the project file, joining split parts and checking SHA-256
   open <work>              Open the work's page in the browser
+  players                  List the video players 1zworks can use here
 
 Options:
   --catalog <url|path>     Catalog to read [default: ${DEFAULT_CATALOG_URL}]
   -o, --output <dir>       download: directory to save into [default: .]
   --force                  download: replace an existing file that does not match
-  --mpv <path>             play: mpv executable [default: mpv]
+  -p, --player <name>      play: mpv, iina, vlc, quicktime, ... (see \`players\`) [default: auto]
+  -t, --terminal           play: draw the video inside this terminal (needs mpv)
+  --graphics <mode>        play -t: ${GRAPHICS.join(', ')} [default: detected]
+  --mpv <path>             play: mpv executable to use for mpv and -t
   -h, --help               Show this help
   -V, --version            Show the version
 
@@ -77,21 +84,90 @@ function run(command, args, stdio) {
   })
 }
 
-/** @param {Work} work @param {string} mpv @param {string[]} extra */
-async function play(work, mpv, extra) {
-  // Any failure here leaves the choice to mpv with the master playlist.
-  const streamUrl = await get(work.videoUrl)
+const system = () => ({ platform: process.platform, env: process.env, home: os.homedir() })
+
+/**
+ * The top HLS variant, so the quality does not depend on each player's own
+ * adaptive logic. Any failure leaves the choice to the player.
+ * @param {Work} work
+ */
+async function streamUrl(work) {
+  return get(work.videoUrl)
     .then((response) => response.text())
     .then((text) => highestVariantUrl(text, work.videoUrl) ?? work.videoUrl)
     .catch(() => work.videoUrl)
-  try {
-    return await run(mpv, mpvArgs(work, streamUrl, extra), 'inherit')
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      throw new Error(`${mpv} not found; install mpv (https://mpv.io/installation/) or pass --mpv <path>`)
-    }
-    throw error
+}
+
+/** @param {string | undefined} override */
+function findMpv(override) {
+  const mpv = PLAYERS.find((p) => p.id === 'mpv')
+  if (!mpv) throw new Error('mpv is missing from the player table')
+  if (override) return { player: mpv, found: /** @type {const} */ ({ kind: 'exe', path: override }) }
+  const found = locate(mpv, system())
+  if (!found) throw new Error('mpv not found; install mpv (https://mpv.io/installation/) or pass --mpv <path>')
+  return { player: mpv, found }
+}
+
+/**
+ * @param {Work} work
+ * @param {{ player: string, terminal: boolean, graphics?: string, mpv?: string }} options
+ * @param {string[]} extra
+ * @returns {Promise<number>}
+ */
+async function play(work, options, extra) {
+  const terminal = options.terminal || options.player === 'terminal'
+  if (options.graphics !== undefined && !isGraphics(options.graphics)) {
+    throw new Error(`--graphics must be one of ${GRAPHICS.join(', ')}`)
   }
+  if (options.graphics !== undefined && !terminal) throw new Error('--graphics only applies to `play --terminal`')
+  const candidates = playersFor(process.platform)
+  const { player, found } =
+    terminal || options.player === 'mpv' || (options.player === 'auto' && options.mpv)
+      ? findMpv(options.mpv)
+      : choosePlayer(options.player, candidates, (p) => locate(p, system()))
+  if (extra.length && player.acceptsArgs === false) throw new Error(`${player.label} does not take extra arguments`)
+
+  const stream = { url: await streamUrl(work), title: work.title }
+  const exe = found.kind === 'exe' ? found.path : player.id
+  let launch = player.launch(exe, stream, extra)
+  if (found.kind === 'flatpak') launch = viaFlatpak(found.id, launch)
+
+  if (terminal) {
+    if (!process.stdout.isTTY) throw new Error('`play --terminal` needs an interactive terminal')
+    const help = await promisify(execFile)(exe, ['--vo=help']).then(({ stdout }) => stdout, () => '')
+    const wanted = options.graphics !== undefined && isGraphics(options.graphics) ? options.graphics : detectGraphics(process.env)
+    const { graphics, args } = terminalMpvArgs(wanted, parseVideoOutputs(help), process.env)
+    if (graphics !== wanted) process.stderr.write(`this mpv cannot draw ${wanted}; using ${graphics}\n`)
+    // Terminal options go first so arguments after -- can still override them.
+    launch = { ...launch, args: [...args, ...launch.args] }
+  }
+
+  if (!launch.attached) {
+    await new Promise((resolve, reject) => {
+      const child = spawn(launch.command, launch.args, { stdio: 'ignore', detached: true })
+      child.once('error', reject)
+      child.once('spawn', () => {
+        child.unref()
+        resolve(undefined)
+      })
+    })
+    process.stderr.write(`opened ${work.slug} in ${player.label}\n`)
+    return 0
+  }
+  return run(launch.command, launch.args, 'inherit')
+}
+
+function listPlayers() {
+  const rows = playersFor(process.platform).map((p) => {
+    const found = locate(p, system())
+    const where = found === null ? '-' : found.kind === 'exe' ? found.path : `flatpak ${found.id}`
+    return [p.id, p.label, where]
+  })
+  const mpv = rows.find(([id]) => id === 'mpv')
+  rows.push(['terminal', 'mpv in this terminal (-t)', mpv?.[2] ?? '-'])
+  const w0 = Math.max(...rows.map((r) => r[0]?.length ?? 0))
+  const w1 = Math.max(...rows.map((r) => r[1]?.length ?? 0))
+  return rows.map(([id = '', label = '', where = '']) => `${id.padEnd(w0)}  ${label.padEnd(w1)}  ${where}\n`).join('')
 }
 
 /** @param {string} file */
@@ -168,7 +244,10 @@ async function main(argv) {
       catalog: { type: 'string', default: DEFAULT_CATALOG_URL },
       output: { type: 'string', short: 'o', default: '.' },
       force: { type: 'boolean', default: false },
-      mpv: { type: 'string', default: 'mpv' },
+      player: { type: 'string', short: 'p', default: 'auto' },
+      terminal: { type: 'boolean', short: 't', default: false },
+      graphics: { type: 'string' },
+      mpv: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'V', default: false },
     },
@@ -177,17 +256,21 @@ async function main(argv) {
   if (values.version) return void print(`${version()}\n`)
 
   const [command = 'list', query, ...extra] = positionals
-  const commands = ['list', 'show', 'play', 'download', 'open']
+  const commands = ['list', 'show', 'play', 'download', 'open', 'players']
   if (!commands.includes(command)) throw new Error(`unknown command \`${command}\`; run \`1zworks --help\``)
   if (extra.length) throw new Error(`unexpected argument \`${extra[0]}\``)
   if (passthrough.length && command !== 'play') throw new Error('arguments after `--` are only used by `play`')
+  if (command === 'players') {
+    if (query !== undefined) throw new Error(`unexpected argument \`${query}\``)
+    return void print(listPlayers())
+  }
   if (command !== 'list' && query === undefined) throw new Error(`\`1zworks ${command}\` needs a work; run \`1zworks list\``)
 
   const { works } = await loadCatalog(values.catalog)
   if (command === 'list' || query === undefined) return void print(formatList(works))
   const work = resolveWork(works, query)
   if (command === 'show') print(formatWork(work))
-  if (command === 'play') process.exitCode = await play(work, values.mpv, passthrough)
+  if (command === 'play') process.exitCode = await play(work, values, passthrough)
   if (command === 'download') await download(work, values.output, values.force)
   if (command === 'open') await openInBrowser(work.url)
 }
